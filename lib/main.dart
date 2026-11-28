@@ -2579,7 +2579,142 @@ If there are no names in scope, return {"projectLinks":[]}.''';
     );
   }
 
-  Widget _editor() => ListView(padding: const EdgeInsets.fromLTRB(18, 10, 18, 28), children: [
+  Widget _editor() => _editorFull();
+
+  Future<void> _openEditSection(String section) async {
+    final Widget content;
+    switch (section) {
+      case 'Personal details':
+        content = _card(section, Icons.person_outline, [
+          _field('name', 'Full name'),
+          _field('role', 'Professional title'),
+          _field('email', 'Email address', keyboard: TextInputType.emailAddress),
+          _field('phone', 'Phone number', keyboard: TextInputType.phone),
+          _field('location', 'Location'),
+          _field('website', 'LinkedIn'),
+          _field('portfolio', 'Portfolio URL'),
+          _field('github', 'GitHub URL'),
+        ]);
+        break;
+      case 'Profile':
+        content = _card(section, Icons.notes_outlined, [
+          _field('summary', 'Professional summary', lines: 6),
+        ]);
+        break;
+      case 'Work experience':
+        content = _card(section, Icons.work_outline, [
+          _field('experience', 'Roles and achievements', lines: 12,
+              hint: 'Role | Company | Dates\nDescribe your responsibilities and results.'),
+        ]);
+        break;
+      case 'Education':
+        content = _card(section, Icons.school_outlined, [
+          _field('education', 'Education', lines: 6),
+        ]);
+        break;
+      case 'Skills':
+        content = _card(section, Icons.auto_awesome_outlined, [
+          _field('skills', 'Skills, separated by commas', lines: 10),
+        ]);
+        break;
+      case 'Projects':
+        content = _card(section, Icons.workspaces_outline, [
+          const Text('Edit each project separately, including its dates, store labels, tech stack and bullets.'),
+          const SizedBox(height: 8),
+          ..._projectEntries.asMap().entries.map((entry) {
+            final title = entry.value.split('\n').first.split('|').first.trim();
+            final details = entry.value.split('\n').skip(1).join('\n').trim();
+            return ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(title.isEmpty ? 'Project ${entry.key + 1}' : title),
+              subtitle: details.isEmpty ? null : Text(details, maxLines: 3, overflow: TextOverflow.ellipsis),
+              trailing: Wrap(children: [
+                IconButton(tooltip: 'Edit project', onPressed: () => _editProjectEntry(index: entry.key), icon: const Icon(Icons.edit_outlined)),
+                IconButton(tooltip: 'Remove project', onPressed: () => _removeProjectEntry(entry.key), icon: const Icon(Icons.delete_outline)),
+              ]),
+            );
+          }),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: OutlinedButton.icon(
+              onPressed: _editProjectEntry,
+              icon: const Icon(Icons.add),
+              label: const Text('Add project'),
+            ),
+          ),
+        ]);
+        break;
+      case 'Project store links':
+        content = _card(section, Icons.link_outlined, [
+          const Text('Add or edit store links for each app. Link labels in the resume stay clickable.'),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            OutlinedButton.icon(onPressed: _pasteBulkProjectLinks, icon: const Icon(Icons.content_paste), label: const Text('Paste links in bulk')),
+            OutlinedButton.icon(onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: _bulkStoreLinksPrompt()));
+              if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Prompt copied with only the app names in this resume.')));
+            }, icon: const Icon(Icons.link_outlined), label: const Text('Copy store links prompt')),
+          ]),
+          const SizedBox(height: 8),
+          ...projectLinks.asMap().entries.map((entry) => ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(entry.value['project'] ?? ''),
+            subtitle: Text([
+              if ((entry.value['playStore'] ?? '').isNotEmpty) 'Play Store',
+              if ((entry.value['appStore'] ?? '').isNotEmpty) 'App Store',
+            ].join(' / ').isEmpty ? 'No links added' : [
+              if ((entry.value['playStore'] ?? '').isNotEmpty) 'Play Store',
+              if ((entry.value['appStore'] ?? '').isNotEmpty) 'App Store',
+            ].join(' / ')),
+            trailing: Wrap(children: [
+              IconButton(tooltip: 'Edit links', onPressed: () => _editProjectLink(index: entry.key), icon: const Icon(Icons.edit_outlined)),
+              IconButton(tooltip: 'Remove links', onPressed: () => _removeProjectLink(entry.key), icon: const Icon(Icons.delete_outline)),
+            ]),
+          )),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: OutlinedButton.icon(onPressed: _editProjectLink, icon: const Icon(Icons.add), label: const Text('Add project links')),
+          ),
+        ]);
+        break;
+      case 'Certifications':
+        content = _card(section, Icons.workspace_premium_outlined, [
+          _field('certifications', 'Certifications (optional)', lines: 8),
+        ]);
+        break;
+      default:
+        return;
+    }
+
+    await Navigator.of(context).push<void>(MaterialPageRoute<void>(
+      builder: (routeContext) => Scaffold(
+        appBar: AppBar(
+          title: Text(section),
+          backgroundColor: const Color(0xfff4f6f3),
+          actions: [
+            IconButton(tooltip: 'Save section', onPressed: _save, icon: const Icon(Icons.save_outlined)),
+            const SizedBox(width: 8),
+          ],
+        ),
+        body: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+          children: [
+            content,
+            FilledButton.icon(
+              onPressed: () async {
+                await _save();
+                if (routeContext.mounted) Navigator.pop(routeContext);
+              },
+              icon: const Icon(Icons.save_outlined),
+              label: const Text('Save and return'),
+              style: FilledButton.styleFrom(padding: const EdgeInsets.all(15)),
+            ),
+          ],
+        ),
+      ),
+    ));
+  }
+
+  Widget _editorFull() => ListView(padding: const EdgeInsets.fromLTRB(18, 10, 18, 28), children: [
         Row(children: [
           const Expanded(child: Text('Build your resume', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700))),
           if (isTemporaryResume) const Chip(avatar: Icon(Icons.auto_awesome, size: 16), label: Text('TEMPORARY')),
@@ -2595,11 +2730,11 @@ If there are no names in scope, return {"projectLinks":[]}.''';
           _field('name', 'Full name'), _field('role', 'Professional title'), _field('email', 'Email address', keyboard: TextInputType.emailAddress),
           _field('phone', 'Phone number', keyboard: TextInputType.phone), _field('location', 'Location'), _field('website', 'LinkedIn'),
           _field('portfolio', 'Portfolio URL'), _field('github', 'GitHub URL'),
-        ]),
-        _card('Profile', Icons.notes_outlined, [_field('summary', 'Professional summary', lines: 4)]),
-        _card('Work experience', Icons.work_outline, [_field('experience', 'Roles and achievements', lines: 6, hint: 'Role | Company | Dates\nDescribe your responsibilities and results.')]),
-        _card('Education', Icons.school_outlined, [_field('education', 'Education', lines: 4)]),
-        _card('Skills', Icons.auto_awesome_outlined, [_field('skills', 'Skills, separated by commas', lines: 3)]),
+        ], onEdit: () => _openEditSection('Personal details')),
+        _card('Profile', Icons.notes_outlined, [_field('summary', 'Professional summary', lines: 4)], onEdit: () => _openEditSection('Profile')),
+        _card('Work experience', Icons.work_outline, [_field('experience', 'Roles and achievements', lines: 6, hint: 'Role | Company | Dates\nDescribe your responsibilities and results.')], onEdit: () => _openEditSection('Work experience')),
+        _card('Education', Icons.school_outlined, [_field('education', 'Education', lines: 4)], onEdit: () => _openEditSection('Education')),
+        _card('Skills', Icons.auto_awesome_outlined, [_field('skills', 'Skills, separated by commas', lines: 3)], onEdit: () => _openEditSection('Skills')),
         _card('Projects', Icons.workspaces_outline, [
           const Text('Add each project separately. Use blank lines, store labels, and bullets to control how it appears in the resume.'),
           const SizedBox(height: 8),
@@ -2624,9 +2759,8 @@ If there are no names in scope, return {"projectLinks":[]}.''';
               label: const Text('Add project'),
             ),
           ),
-          const SizedBox(height: 12),
-          _field('certifications', 'Certifications (optional)', lines: 3),
-        ]),
+        ], onEdit: () => _openEditSection('Projects')),
+        _card('Certifications', Icons.workspace_premium_outlined, [_field('certifications', 'Certifications (optional)', lines: 3)], onEdit: () => _openEditSection('Certifications')),
         _card('Project store links', Icons.link_outlined, [
           const Text('Paste all app links at once, or add them individually. Match each app name to the name used in Projects so it becomes clickable in the preview and PDF.'),
           Wrap(spacing: 8, children: [
@@ -2664,7 +2798,7 @@ If there are no names in scope, return {"projectLinks":[]}.''';
               label: const Text('Add project links'),
             ),
           ),
-        ]),
+        ], onEdit: () => _openEditSection('Project store links')),
         FilledButton.icon(onPressed: _save, icon: const Icon(Icons.save_outlined), label: const Text('Save resume'), style: FilledButton.styleFrom(padding: const EdgeInsets.all(15))),
       ]);
 
@@ -2754,11 +2888,24 @@ If there are no names in scope, return {"projectLinks":[]}.''';
     dialogOpen = false;
   }
 
-  Widget _card(String title, IconData icon, List<Widget> fields) => Card(
+  Widget _card(String title, IconData icon, List<Widget> fields,
+          {VoidCallback? onEdit}) =>
+      Card(
         margin: const EdgeInsets.only(bottom: 14), color: Colors.white, elevation: 0,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18), side: const BorderSide(color: Color(0xffe6ebe7))),
         child: Padding(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [Icon(icon, color: const Color(0xff245b54), size: 20), const SizedBox(width: 8), Text(title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16))]),
+          Row(children: [
+            Icon(icon, color: const Color(0xff245b54), size: 20),
+            const SizedBox(width: 8),
+            Expanded(child: Text(title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16))),
+            if (onEdit != null)
+              IconButton(
+                tooltip: 'Edit $title',
+                visualDensity: VisualDensity.compact,
+                onPressed: onEdit,
+                icon: const Icon(Icons.edit_outlined),
+              ),
+          ]),
           const SizedBox(height: 14), ...fields,
         ])),
       );
