@@ -350,7 +350,7 @@ class _ResumeHomeState extends State<ResumeHome> {
   String _temporaryResumePrompt(Map<String, dynamic> source, String jobDescription) {
     final sourceJson = JsonEncoder.withIndent('  ').convert(source);
     final jdText = jobDescription.trim().isEmpty
-        ? '[The complete job description will be pasted below this prompt]'
+        ? '[Paste the complete job description here before sending this prompt]'
         : jobDescription.trim();
     const promptTemplate = r'''
 ATS-Optimized Resume Tailoring — Master Prompt (Strict JD Alignment + Complete Technical Experience + Data Validation)
@@ -2117,7 +2117,12 @@ If there are no names in scope, return {"projectLinks":[]}.''';
       builder: (dialogContext) => StatefulBuilder(builder: (context, refreshDialog) => AlertDialog(
         title: const Row(children: [Icon(Icons.email_outlined), SizedBox(width: 10), Text('Email resume')]),
         content: SizedBox(width: 520, child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
-          TextField(controller: toController, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(labelText: 'To', hintText: 'name@example.com (separate multiple addresses with commas)')),
+          TextField(
+            controller: toController,
+            keyboardType: TextInputType.emailAddress,
+            onChanged: (_) => refreshDialog(() {}),
+            decoration: const InputDecoration(labelText: 'To (optional)', hintText: 'name@example.com (separate multiple addresses with commas)'),
+          ),
           const SizedBox(height: 10),
           TextField(controller: subjectController, decoration: const InputDecoration(labelText: 'Subject')),
           const SizedBox(height: 10),
@@ -2143,9 +2148,10 @@ If there are no names in scope, return {"projectLinks":[]}.''';
           TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
           FilledButton.icon(onPressed: () {
             final recipients = toController.text.split(RegExp(r'[,;]')).map((value) => value.trim()).where((value) => value.isNotEmpty).toList();
-            final valid = recipients.isNotEmpty && recipients.every((value) => RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(value));
+            final hasRecipientText = toController.text.trim().isNotEmpty;
+            final valid = !hasRecipientText || (recipients.isNotEmpty && recipients.every((value) => RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(value)));
             if (!valid) {
-              refreshDialog(() => errorText = 'Enter a valid email address.');
+              refreshDialog(() => errorText = 'Enter valid email addresses or leave To blank.');
               return;
             }
             final details = {
@@ -2153,7 +2159,7 @@ If there are no names in scope, return {"projectLinks":[]}.''';
               'subject': subjectController.text.trim(),
               'body': bodyController.text.trim(),
             };
-            if (kIsWeb && (webBackendUrl == null || webBackendUrl!.trim().isEmpty)) {
+            if (kIsWeb && (recipients.isEmpty || webBackendUrl == null || webBackendUrl!.trim().isEmpty)) {
               final safeName = controllers['name']!.text.trim().replaceAll(RegExp(r'[^A-Za-z0-9_-]+'), '_').replaceAll(RegExp(r'^_+|_+$'), '');
               final fileName = '${safeName.isEmpty ? 'Resume' : safeName}_Resume.pdf';
               webEmailTask = _openGmailDraftWithDownloadedResume(preparedWebPdf!, fileName, details);
@@ -2163,7 +2169,7 @@ If there are no names in scope, return {"projectLinks":[]}.''';
             icon: const Icon(Icons.send_outlined),
             label: Text(
               kIsWeb
-                  ? (webBackendUrl != null && webBackendUrl!.trim().isNotEmpty ? 'Send email' : 'Open Gmail draft')
+                  ? (toController.text.trim().isNotEmpty && webBackendUrl != null && webBackendUrl!.trim().isNotEmpty ? 'Send email' : 'Open Gmail draft')
                   : 'Open email',
             ),
           ),
@@ -2269,7 +2275,7 @@ If there are no names in scope, return {"projectLinks":[]}.''';
 
       final prefs = await SharedPreferences.getInstance();
       final backendUrl = prefs.getString('resume_email_backend_url_v1');
-      if (kIsWeb && backendUrl != null && backendUrl.trim().isNotEmpty) {
+      if (kIsWeb && recipients.isNotEmpty && backendUrl != null && backendUrl.trim().isNotEmpty) {
         await _sendResumeThroughBackend(backendUrl, pdfBytes, fileName, recipients, details);
         if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Email sent by the configured backend.')));
         return;
@@ -2284,7 +2290,7 @@ If there are no names in scope, return {"projectLinks":[]}.''';
           return;
         } catch (emailError) {
           Object sendError = emailError;
-          if (backendUrl != null && backendUrl.trim().isNotEmpty) {
+          if (recipients.isNotEmpty && backendUrl != null && backendUrl.trim().isNotEmpty) {
             try {
               await _sendResumeThroughBackend(backendUrl, pdfBytes, fileName, recipients, details);
               if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Mail app unavailable; email sent by the configured backend.')));
@@ -2308,7 +2314,7 @@ If there are no names in scope, return {"projectLinks":[]}.''';
         return;
       }
 
-      if (!kIsWeb && backendUrl != null && backendUrl.trim().isNotEmpty) {
+      if (!kIsWeb && recipients.isNotEmpty && backendUrl != null && backendUrl.trim().isNotEmpty) {
         await _sendResumeThroughBackend(backendUrl, pdfBytes, fileName, recipients, details);
         if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Email sent by the configured backend.')));
         return;
@@ -2510,9 +2516,31 @@ If there are no names in scope, return {"projectLinks":[]}.''';
         ]),
         actions: [
           if (compact) ...[
+            IconButton(
+              tooltip: 'Open Gemini',
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _openAiWebsite('Gemini'),
+              icon: const Icon(Icons.auto_awesome, color: Color(0xff4285f4)),
+            ),
+            IconButton(
+              tooltip: 'Open ChatGPT',
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _openAiWebsite('ChatGPT'),
+              icon: const Icon(Icons.smart_toy_outlined, color: Color(0xff10a37f)),
+            ),
             IconButton(tooltip: 'Tailor to JD', onPressed: _showTailorDialog, icon: const Icon(Icons.auto_awesome)),
             IconButton(tooltip: 'Paste AI output', onPressed: () => _showTailorDialog(pasteOnly: true), icon: const Icon(Icons.content_paste_search)),
           ] else ...[
+            IconButton(
+              tooltip: 'Open Gemini',
+              onPressed: () => _openAiWebsite('Gemini'),
+              icon: const Icon(Icons.auto_awesome, color: Color(0xff4285f4)),
+            ),
+            IconButton(
+              tooltip: 'Open ChatGPT',
+              onPressed: () => _openAiWebsite('ChatGPT'),
+              icon: const Icon(Icons.smart_toy_outlined, color: Color(0xff10a37f)),
+            ),
             FilledButton.tonalIcon(onPressed: _showTailorDialog, icon: const Icon(Icons.auto_awesome), label: const Text('Tailor to JD')),
             const SizedBox(width: 8),
             FilledButton.tonalIcon(onPressed: () => _showTailorDialog(pasteOnly: true), icon: const Icon(Icons.content_paste_search), label: const Text('Paste AI output')),
@@ -2886,6 +2914,64 @@ If there are no names in scope, return {"projectLinks":[]}.''';
       ),
     );
     dialogOpen = false;
+  }
+
+  Future<void> _openAiWebsite(String provider) async {
+    try {
+      _syncDataFromControllers();
+      final source = <String, dynamic>{
+        ...data.toMap(),
+        'projectLinks': projectLinks
+            .map((link) => Map<String, String>.from(link))
+            .toList(),
+      };
+      if (!_payloadHasContent(source)) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Add or import a resume before opening an AI tailoring prompt.')),
+          );
+        }
+        return;
+      }
+      final prompt = _temporaryResumePrompt(source, '');
+      final uri = provider == 'Gemini'
+          ? Uri.https('gemini.google.com', '/app', {'prompt': prompt})
+          : Uri.https('chatgpt.com', '/', {'prompt': prompt});
+      // Start navigation directly from the tap before awaiting clipboard I/O,
+      // so browsers are less likely to block the new tab. The clipboard is a
+      // fallback for AI apps that ignore prefilled URL parameters.
+      final launchRequest = launchUrl(
+        uri,
+        mode: kIsWeb ? LaunchMode.platformDefault : LaunchMode.externalApplication,
+        webOnlyWindowName: '_blank',
+      );
+      var promptCopied = true;
+      try {
+        await Clipboard.setData(ClipboardData(text: prompt));
+      } catch (_) {
+        promptCopied = false;
+      }
+      final opened = await launchRequest;
+      if (!opened && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not open $provider.')),
+        );
+      } else if (opened && mounted && promptCopied) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Opened $provider with the temporary resume prompt ready. Paste the job description into the prompt, review it, then send it yourself. If it is not prefilled, paste it from the clipboard.')),
+        );
+      } else if (opened && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('$provider opened, but the prompt could not be copied. Copy it from Create temporary resume.')),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not open $provider.')),
+        );
+      }
+    }
   }
 
   Widget _card(String title, IconData icon, List<Widget> fields,
