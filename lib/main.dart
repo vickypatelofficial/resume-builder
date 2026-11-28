@@ -16,9 +16,18 @@ import 'resume_pdf_attachment.dart';
 
 const emailBackendTokenStorageKey = 'resume_email_backend_token_v1';
 const projectLinksStorageKey = 'resume_project_links_v1';
-const resumeStudioVersion = '1.0.2';
+const resumeStudioVersion = '1.0.3';
 const temporaryResumeStorageKey = 'resume_temporary_data_v1';
-const resumeSetupAiPrompt = '''I will paste my existing resume. First, extract its details and identify only the project/app names that appear in its Projects section. Before producing the final JSON, ask me one short question requesting the Play Store and/or App Store URLs needed for those exact names. Ask by project/app name in a concise list. Do not mention or ask about any other apps. Do not say that you captured or already received links. Wait for my URL reply before returning the final response.
+const resumeSetupAiPrompt = '''I will paste my existing resume. First, read its Projects section and identify the exact app names shown after “Play Store:” and “App Store:” labels, plus any app names in the existing projectLinks array.
+
+A project may contain multiple apps. Ask me for store URLs separately for each exact app name. Use the app name exactly as it appears in the resume—never use the parent project title, rename an app, or infer or add apps. Do not ask about apps that are not named in the resume.
+
+After I paste the resume, if app names are present, respond ONLY with one copyable Markdown code block. Inside it, write this request and then one line per exact app name:
+
+Give me a copyable code block with this:
+Exact app name | Play Store URL | App Store URL
+
+Replace “Exact app name” with each app name exactly as it appears in the resume. Include every named app once, including multiple apps under one project. Do not include parent project names or any other app names. If no app names are explicitly present, do not ask for links and use an empty projectLinks array. Wait for my URL reply before returning the completed resume JSON. Do not say that links were captured or received before I provide them.
 
 Use exactly these keys. All values are strings except projectLinks, which is an array of objects:
 name, role, email, phone, location, website, portfolio, github, summary, skills, experience, projects, projectLinks, education, certifications.
@@ -27,9 +36,10 @@ Rules:
 - Keep information truthful. Do not invent or assume missing details; use empty strings for fields not present in the resume.
 - Keep experience as role/company/date lines followed by hyphen bullets, with a blank line between jobs.
 - Keep projects as project/date lines followed by store labels, tech stack, and hyphen bullets; use a blank line between projects.
-- Ask me for store URLs only for project/app names actually present in the resume. Ask in a short list using those exact names and request URLs in this format: App name | Play Store URL | App Store URL.
+- For store URLs, use only exact app names already written on Play Store: or App Store: lines, or in existing projectLinks. Ask separately for every app name, even when several apps belong to one project. Use the exact displayed app name, not the parent project title. Never invent app names or ask about apps not named in the resume.
+- Ask for URLs in this format, with one row per app: Exact app name | Play Store URL | App Store URL. If an app name has no supplied or explicit source, do not include it.
 - Use only URLs I provide in the resume or in my later reply. Never guess, search for, reconstruct, or add URLs for other apps.
-- In the final JSON, include projectLinks only for app/project names present in the resume. Put a supplied URL in the matching playStore or appStore field; use an empty string when I did not provide that platform URL.
+- In the final JSON, include projectLinks only for those exact app names. Set each project's value to the app name shown in the resume, not its parent project title. Put a supplied URL in the matching playStore or appStore field; use an empty string when I did not provide that platform URL.
 - Also include matching Play Store: and App Store: app-name lines in the relevant project text only when those links were provided, so the resume preview and PDF can show clickable names.
 - Group skills into labeled lines where supported. Keep education factual. Put LinkedIn in website, and keep portfolio and GitHub separate.
 - Preserve names, dates, metrics, contact details, and the original meaning.
@@ -1899,7 +1909,16 @@ $jobDescription''';
         allowedNames.addAll(names);
       } else {
         final title = entry.split('\n').first.split('|').first.trim();
-        if (title.isNotEmpty) allowedNames.add(title);
+        // Include only saved app names that clearly belong to this project.
+        // Do not ask the AI to discover or suggest other apps by project theme.
+        for (final saved in projectLinks) {
+          final savedName = (saved['project'] ?? '').trim();
+          final appName = savedName.split(RegExp(r'\s+-\s+')).last.trim();
+          if (appName.isNotEmpty &&
+              _storeAppNameMatchesProject(appName, title)) {
+            allowedNames.add(appName);
+          }
+        }
       }
     }
     final uniqueNames = <String>[];
@@ -1908,24 +1927,32 @@ $jobDescription''';
     }
     final allowed = uniqueNames.isEmpty ? '(none - return an empty projectLinks array)' : uniqueNames.map((name) => '- $name').join('\n');
     final projectContent = entries.isEmpty ? '(No project content is currently saved in the app.)' : entries.join('\n\n');
-    return '''Find Google Play Store and Apple App Store URLs ONLY for the exact app/project names in the allowlist below. These names and project details were copied from the Projects section currently saved in my resume app.
+    final requiredObjects = uniqueNames.map((name) => {
+      'project': name,
+      'playStore': '',
+      'appStore': '',
+    }).toList();
+    final output = const JsonEncoder.withIndent('  ')
+        .convert({'projectLinks': requiredObjects});
+    return '''Find store URLs only for the exact apps/projects listed below, which already exist in the Projects section of my resume.
 
-STRICT SCOPE:
-- Use only the names in the allowlist. Do not include any other apps or projects mentioned elsewhere in this conversation, your memory, or other resumes.
-- Do not add related, alternative, renamed, or similarly named apps. Each returned project value must exactly match one allowlisted name.
-- Return a URL only when you know the correct URL for that exact allowlisted app. Never guess or construct URLs.
-- Omit an allowlisted app if you do not know any store URL for it. If you know only one store, set the other field to an empty string.
+STRICT RULES:
+- Search for URLs for these names only. Do not add another app, project, variant, or similarly named result from memory, search results, or elsewhere in this conversation.
+- Return exactly the same project names and the same number of objects shown in the JSON template below. Do not add, remove, rename, combine, or split objects.
+- Each URL must belong to that exact existing app name. If you cannot verify a URL for that name, leave that platform field empty. Never guess or substitute another app's URL.
+- Keep a platform field empty when that app does not have a verified listing on that store.
+- Use the project details only to identify the listed names. Do not create additional app names from the details.
 
-Allowed app/project names:
+Only these existing app/project names are in scope:
 $allowed
 
-Projects content currently saved in my app (for disambiguation only; do not add names from outside the allowlist):
+Current project text (context only; it does not authorize adding names):
 $projectContent
 
-Return ONLY valid JSON with no Markdown fences or explanation, in this format:
-{"projectLinks":[{"project":"exact allowlisted name","playStore":"https://play.google.com/... or empty string","appStore":"https://apps.apple.com/... or empty string"}]}
+Return ONLY valid JSON with no Markdown fences or explanation. Fill URLs into this exact template and preserve every project value exactly:
+$output
 
-If none of the allowlisted names have a known store URL, return {"projectLinks":[]}.''';
+If there are no names in scope, return {"projectLinks":[]}.''';
   }
 
   Future<void> _removeProjectEntry(int index) async {
@@ -2519,9 +2546,35 @@ If none of the allowlisted names have a known store URL, return {"projectLinks":
           SizedBox(width: compact ? 4 : 16),
         ],
       ),
-      body: wide ? Row(children: [Expanded(flex: 11, child: _editor()), Expanded(flex: 9, child: _previewPane())]) : Column(children: [
-        Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 10), child: SegmentedButton<int>(segments: const [ButtonSegment(value: 0, label: Text('Edit'), icon: Icon(Icons.edit_outlined)), ButtonSegment(value: 1, label: Text('Preview'), icon: Icon(Icons.visibility_outlined))], selected: {tab}, onSelectionChanged: (s) => setState(() => tab = s.first))),
-        Expanded(child: tab == 0 ? _editor() : _previewPane()),
+      body: Column(children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: Wrap(spacing: 8, runSpacing: 8, children: [
+              FilledButton.tonalIcon(
+                onPressed: isTemporaryResume
+                    ? _removeTemporaryResume
+                    : _showCreateTemporaryResumeDialog,
+                icon: Icon(isTemporaryResume ? Icons.close : Icons.auto_awesome),
+                label: Text(isTemporaryResume ? 'Remove temporary resume' : 'Create temporary resume'),
+              ),
+              OutlinedButton.icon(
+                onPressed: _resetResumeData,
+                icon: const Icon(Icons.restart_alt),
+                label: const Text('Reset resume data'),
+              ),
+            ]),
+          ),
+        ),
+        Expanded(
+          child: wide
+              ? Row(children: [Expanded(flex: 11, child: _editor()), Expanded(flex: 9, child: _previewPane())])
+              : Column(children: [
+                  Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 10), child: SegmentedButton<int>(segments: const [ButtonSegment(value: 0, label: Text('Edit'), icon: Icon(Icons.edit_outlined)), ButtonSegment(value: 1, label: Text('Preview'), icon: Icon(Icons.visibility_outlined))], selected: {tab}, onSelectionChanged: (s) => setState(() => tab = s.first))),
+                  Expanded(child: tab == 0 ? _editor() : _previewPane()),
+                ]),
+        ),
       ]),
     );
   }
